@@ -33,6 +33,12 @@ body {
   cursor: pointer;
 }
 
+.bar button[aria-pressed="true"] {
+  background: #ddf4ff;
+  border: 1px solid #54aeff;
+  border-radius: 4px;
+}
+
 .bar label {
   display: inline-flex;
   align-items: center;
@@ -66,4 +72,83 @@ body {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
   }
+}
+
+/* 差异高亮 */
+.cm-diff-del {
+  background: #ffebe9;
+  color: #82071e;
+  text-decoration: line-through;
+  border-radius: 2px;
+}
+
+.cm-diff-ins {
+  background: #dafbe1;
+  color: #116329;
+  border-radius: 2px;
+}
+
+.cm-diff-hit {
+  outline: 2px solid #0969da;
+  border-radius: 2px;
+}
+
+/* 相同内容三态变淡 */
+.cm-same-fade-1 {
+  opacity: 0.5;
+}
+
+.cm-same-fade-2 {
+  opacity: 0;
+}
+
+/* 不可见字符固定宽度替换与行尾换行标记 */
+.cm-ws-replace {
+  display: inline-block;
+  color: #8c959f;
+  font-size: 0.9em;
+  text-align: center;
+  user-select: none;
+  pointer-events: none;
+}
+
+.cm-ws-space {
+  width: 1ch;
+}
+
+.cm-ws-fullspace {
+  width: 2ch;
+}
+
+.cm-ws-tab {
+  width: 4ch;
+}
+
+.cm-ws-eol {
+  color: #8c959f;
+  font-size: 0.85em;
+  margin-left: 2px;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 折叠相同块占位条 */
+.cm-fold-bar {
+  display: block;
+  width: 100%;
+  padding: 4px 10px;
+  margin: 4px 0;
+  background: #eef2f6;
+  color: #57606a;
+  border: 1px dashed #c8d1da;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  text-align: center;
+}
+
+.cm-fold-bar:hover {
+  background: #e2e8f0;
+  color: #1f2328;
 }
