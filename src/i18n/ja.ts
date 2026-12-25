@@ -22,6 +22,7 @@ export const ja: Record<I18nKey, string> = {
   fwAll: 'すべて変換',
   fwOff: '変換しない',
   showWs: '制御文字を表示',
+  syncScroll: '同期スクロール',
   fontSizeLabel: '文字サイズ：',
   langLabel: '言語：',
   placeholderA: '基準テキスト（A・原稿全体）を貼り付け...',
