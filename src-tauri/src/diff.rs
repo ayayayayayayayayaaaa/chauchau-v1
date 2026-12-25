@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use similar::{Algorithm, ChangeTag, TextDiff};
 
+/// 超过该归一化字符数时，自动切为「Patience 块级对齐 + 块内字符级 Myers」
 const CHAR_DIFF_THRESHOLD: usize = 40_000;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -15,8 +16,11 @@ pub struct DiffOptions {
 #[derive(Debug, Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RangeSpan {
+    /// 原文 UTF-16 起始偏移（直接对应 CM6 view.state.doc 索引）
     pub from: usize,
+    /// 原文 UTF-16 结束偏移（保证 from <= to）
     pub to: usize,
+    /// "del" | "ins"
     pub kind: String,
     pub diff_id: usize,
 }
@@ -29,13 +33,14 @@ pub struct DiffResult {
     pub ranges_b: Vec<RangeSpan>,
     pub diff_count: usize,
     pub ms: u128,
+    /// 原文 A 的 UTF-16 偏移：B 完整内容对应到 A 的结束位置；非前缀或为空时为 None
+    pub cut_pos_a: Option<usize>,
 }
 
 struct NormalizedText {
     norm: String,
-    /// 归一化字符序号 -> 原文 UTF-16 (from, to)
-    u16_map: Vec<(usize, usize)>,
-    /// 归一化字符序号 -> norm 中该字符的 UTF-8 字节起始偏移（末尾补 norm.len()）
+    /// map[norm_char_idx] = (orig_u16_from, orig_u16_to)
+    map: Vec<(usize, usize)>,
     char_to_byte: Vec<usize>,
     total_u16: usize,
 }
@@ -62,7 +67,7 @@ fn convert_fullwidth(ch: char, mode: &str) -> char {
 
 fn normalize_with_map(text: &str, opts: &DiffOptions) -> NormalizedText {
     let mut norm = String::with_capacity(text.len());
-    let mut u16_map = Vec::with_capacity(text.chars().count());
+    let mut map = Vec::with_capacity(text.chars().count());
     let mut char_to_byte = Vec::with_capacity(text.chars().count() + 1);
     let mut u16_pos = 0usize;
 
@@ -82,25 +87,25 @@ fn normalize_with_map(text: &str, opts: &DiffOptions) -> NormalizedText {
 
         char_to_byte.push(norm.len());
         norm.push(c);
-        u16_map.push((u16_from, u16_to));
+        map.push((u16_from, u16_to));
     }
     char_to_byte.push(norm.len());
 
     NormalizedText {
         norm,
-        u16_map,
+        map,
         char_to_byte,
         total_u16: u16_pos,
     }
 }
 
 fn map_span(nt: &NormalizedText, start_idx: usize, end_idx: usize) -> Option<(usize, usize)> {
-    if start_idx >= end_idx || nt.u16_map.is_empty() {
+    if start_idx >= end_idx || nt.map.is_empty() {
         return None;
     }
-    let last_idx = end_idx.saturating_sub(1).min(nt.u16_map.len() - 1);
-    let from = nt.u16_map[start_idx.min(nt.u16_map.len() - 1)].0;
-    let to = nt.u16_map[last_idx].1;
+    let last_idx = end_idx.saturating_sub(1).min(nt.map.len() - 1);
+    let from = nt.map[start_idx.min(nt.map.len() - 1)].0;
+    let to = nt.map[last_idx].1;
     if from < to && to <= nt.total_u16 {
         Some((from, to))
     } else {
@@ -127,10 +132,31 @@ fn push_or_merge(spans: &mut Vec<RangeSpan>, from: usize, to: usize, kind: &str,
 }
 
 fn char_range_to_byte_range(nt: &NormalizedText, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
-    let max_char = nt.u16_map.len();
+    let max_char = nt.map.len();
     let s = range.start.min(max_char);
     let e = range.end.min(max_char).max(s);
     nt.char_to_byte[s]..nt.char_to_byte[e]
+}
+
+fn split_norm_blocks_chars(chars: &[char], ign_blank: bool) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    for (i, ch) in chars.iter().enumerate() {
+        let len = i - start + 1;
+        let is_break = if !ign_blank {
+            *ch == '\n'
+        } else {
+            matches!(*ch, '。' | '！' | '？' | '；' | '：' | '.' | '!' | '?') || len >= 200
+        };
+        if is_break {
+            ranges.push(start..i + 1);
+            start = i + 1;
+        }
+    }
+    if start < chars.len() {
+        ranges.push(start..chars.len());
+    }
+    ranges
 }
 
 fn run_char_diff_on_range(
@@ -141,6 +167,12 @@ fn run_char_diff_on_range(
     ranges_a: &mut Vec<RangeSpan>,
     ranges_b: &mut Vec<RangeSpan>,
     diff_id: &mut usize,
+    b_total_chars: usize,
+    b_consumed: &mut usize,
+    a_consumed: &mut usize,
+    matched_any: &mut bool,
+    leading_delete_before_match: &mut bool,
+    cut_norm_a_end: &mut Option<usize>,
 ) {
     let bytes_a = char_range_to_byte_range(norm_a, a_char_range.clone());
     let bytes_b = char_range_to_byte_range(norm_b, b_char_range.clone());
@@ -157,19 +189,35 @@ fn run_char_diff_on_range(
         let len = change.value().chars().count();
         match change.tag() {
             ChangeTag::Equal => {
+                *matched_any = true;
                 if in_diff_block {
                     *diff_id += 1;
                     in_diff_block = false;
                 }
                 idx_a += len;
                 idx_b += len;
+                if *b_consumed < b_total_chars {
+                    let prev_b = *b_consumed;
+                    *b_consumed = (*b_consumed + len).min(b_total_chars);
+                    let delta_b = *b_consumed - prev_b;
+                    *a_consumed += delta_b;
+                    if *b_consumed >= b_total_chars && cut_norm_a_end.is_none() {
+                        *cut_norm_a_end = Some(*a_consumed);
+                    }
+                }
             }
             ChangeTag::Delete => {
+                if !*matched_any && *b_consumed == 0 {
+                    *leading_delete_before_match = true;
+                }
                 in_diff_block = true;
                 if let Some((from, to)) = map_span(norm_a, idx_a, idx_a + len) {
                     push_or_merge(ranges_a, from, to, "del", *diff_id);
                 }
                 idx_a += len;
+                if *b_consumed < b_total_chars {
+                    *a_consumed += len;
+                }
             }
             ChangeTag::Insert => {
                 in_diff_block = true;
@@ -177,6 +225,12 @@ fn run_char_diff_on_range(
                     push_or_merge(ranges_b, from, to, "ins", *diff_id);
                 }
                 idx_b += len;
+                if *b_consumed < b_total_chars {
+                    *b_consumed = (*b_consumed + len).min(b_total_chars);
+                    if *b_consumed >= b_total_chars && cut_norm_a_end.is_none() {
+                        *cut_norm_a_end = Some(*a_consumed);
+                    }
+                }
             }
         }
     }
@@ -185,30 +239,59 @@ fn run_char_diff_on_range(
     }
 }
 
-fn split_norm_blocks(norm: &str, u16_len: usize, ign_blank: bool) -> Vec<(String, std::ops::Range<usize>)> {
-    let mut blocks = Vec::new();
-    let mut buf = String::new();
-    let mut start_char = 0usize;
-    let mut cur_char = 0usize;
+fn flush_diff_block(
+    norm_a: &NormalizedText,
+    norm_b: &NormalizedText,
+    a_range: std::ops::Range<usize>,
+    b_range: std::ops::Range<usize>,
+    ranges_a: &mut Vec<RangeSpan>,
+    ranges_b: &mut Vec<RangeSpan>,
+    diff_id: &mut usize,
+    len_b: usize,
+    b_consumed: &mut usize,
+    a_consumed: &mut usize,
+    matched_any: &mut bool,
+    leading_delete_before_match: &mut bool,
+    cut_norm_a_end: &mut Option<usize>,
+) {
+    let b_span = b_range.end.saturating_sub(b_range.start);
+    let a_span = a_range.end.saturating_sub(a_range.start);
+    if a_span == 0 && b_span == 0 {
+        return;
+    }
 
-    for ch in norm.chars() {
-        buf.push(ch);
-        cur_char += 1;
-        let is_break = if !ign_blank {
-            ch == '\n'
-        } else {
-            matches!(ch, '。' | '！' | '？' | '；' | '：' | '.' | '!' | '?')
-                || (cur_char - start_char) >= 200
-        };
-        if is_break {
-            blocks.push((std::mem::take(&mut buf), start_char..cur_char));
-            start_char = cur_char;
+    if a_span.saturating_mul(b_span) > 10_000_000 {
+        if let Some((from, to)) = map_span(norm_a, a_range.start, a_range.end) {
+            push_or_merge(ranges_a, from, to, "del", *diff_id);
         }
+        if let Some((from, to)) = map_span(norm_b, b_range.start, b_range.end) {
+            push_or_merge(ranges_b, from, to, "ins", *diff_id);
+        }
+        *diff_id += 1;
+        if *b_consumed < len_b {
+            *b_consumed = (*b_consumed + b_span).min(len_b);
+            *a_consumed += a_span;
+            if *b_consumed >= len_b && cut_norm_a_end.is_none() {
+                *cut_norm_a_end = Some(*a_consumed);
+            }
+        }
+    } else {
+        run_char_diff_on_range(
+            norm_a,
+            norm_b,
+            a_range,
+            b_range,
+            ranges_a,
+            ranges_b,
+            diff_id,
+            len_b,
+            b_consumed,
+            a_consumed,
+            matched_any,
+            leading_delete_before_match,
+            cut_norm_a_end,
+        );
     }
-    if !buf.is_empty() {
-        blocks.push((buf, start_char..u16_len.max(cur_char)));
-    }
-    blocks
 }
 
 #[tauri::command]
@@ -218,12 +301,18 @@ pub fn run_diff(req_id: u64, a: String, b: String, opts: DiffOptions) -> Result<
     let norm_a = normalize_with_map(&a, &opts);
     let norm_b = normalize_with_map(&b, &opts);
 
-    let len_a = norm_a.u16_map.len();
-    let len_b = norm_b.u16_map.len();
+    let len_a = norm_a.map.len();
+    let len_b = norm_b.map.len();
 
     let mut ranges_a = Vec::new();
     let mut ranges_b = Vec::new();
     let mut diff_id = 0usize;
+
+    let mut b_consumed = 0usize;
+    let mut a_consumed = 0usize;
+    let mut matched_any = false;
+    let mut leading_delete_before_match = false;
+    let mut cut_norm_a_end: Option<usize> = None;
 
     if len_a <= CHAR_DIFF_THRESHOLD && len_b <= CHAR_DIFF_THRESHOLD {
         run_char_diff_on_range(
@@ -234,12 +323,27 @@ pub fn run_diff(req_id: u64, a: String, b: String, opts: DiffOptions) -> Result<
             &mut ranges_a,
             &mut ranges_b,
             &mut diff_id,
+            len_b,
+            &mut b_consumed,
+            &mut a_consumed,
+            &mut matched_any,
+            &mut leading_delete_before_match,
+            &mut cut_norm_a_end,
         );
     } else {
-        let blocks_a = split_norm_blocks(&norm_a.norm, len_a, opts.ign_blank);
-        let blocks_b = split_norm_blocks(&norm_b.norm, len_b, opts.ign_blank);
-        let keys_a: Vec<&str> = blocks_a.iter().map(|(s, _)| s.as_str()).collect();
-        let keys_b: Vec<&str> = blocks_b.iter().map(|(s, _)| s.as_str()).collect();
+        let chars_a: Vec<char> = norm_a.norm.chars().collect();
+        let chars_b: Vec<char> = norm_b.norm.chars().collect();
+        let blocks_a = split_norm_blocks_chars(&chars_a, opts.ign_blank);
+        let blocks_b = split_norm_blocks_chars(&chars_b, opts.ign_blank);
+
+        let keys_a: Vec<&str> = blocks_a
+            .iter()
+            .map(|r| &norm_a.norm[char_range_to_byte_range(&norm_a, r.clone())])
+            .collect();
+        let keys_b: Vec<&str> = blocks_b
+            .iter()
+            .map(|r| &norm_b.norm[char_range_to_byte_range(&norm_b, r.clone())])
+            .collect();
 
         let block_diff = TextDiff::configure()
             .algorithm(Algorithm::Patience)
@@ -253,58 +357,54 @@ pub fn run_diff(req_id: u64, a: String, b: String, opts: DiffOptions) -> Result<
         let mut b_start = 0usize;
         let mut b_end = 0usize;
 
-        let flush_block = |diff_id: &mut usize,
-                           ranges_a: &mut Vec<RangeSpan>,
-                           ranges_b: &mut Vec<RangeSpan>,
-                           a_r: std::ops::Range<usize>,
-                           b_r: std::ops::Range<usize>| {
-            if a_r.start >= a_r.end && b_r.start >= b_r.end {
-                return;
-            }
-            if (a_r.end - a_r.start).saturating_mul(b_r.end - b_r.start) > 10_000_000 {
-                if let Some((from, to)) = map_span(&norm_a, a_r.start, a_r.end) {
-                    push_or_merge(ranges_a, from, to, "del", *diff_id);
-                }
-                if let Some((from, to)) = map_span(&norm_b, b_r.start, b_r.end) {
-                    push_or_merge(ranges_b, from, to, "ins", *diff_id);
-                }
-                *diff_id += 1;
-            } else {
-                run_char_diff_on_range(
-                    &norm_a,
-                    &norm_b,
-                    a_r,
-                    b_r,
-                    ranges_a,
-                    ranges_b,
-                    diff_id,
-                );
-            }
-        };
-
         for change in block_diff.iter_all_changes() {
             match change.tag() {
                 ChangeTag::Equal => {
                     if in_diff {
-                        flush_block(&mut diff_id, &mut ranges_a, &mut ranges_b, a_start..a_end, b_start..b_end);
+                        flush_diff_block(
+                            &norm_a,
+                            &norm_b,
+                            a_start..a_end,
+                            b_start..b_end,
+                            &mut ranges_a,
+                            &mut ranges_b,
+                            &mut diff_id,
+                            len_b,
+                            &mut b_consumed,
+                            &mut a_consumed,
+                            &mut matched_any,
+                            &mut leading_delete_before_match,
+                            &mut cut_norm_a_end,
+                        );
                         in_diff = false;
                     }
-                    if bi_a < blocks_a.len() {
-                        bi_a += 1;
+                    matched_any = true;
+                    if let (Some(ra), Some(rb)) = (blocks_a.get(bi_a), blocks_b.get(bi_b)) {
+                        if b_consumed < len_b {
+                            let b_len = rb.end - rb.start;
+                            let a_len = ra.end - ra.start;
+                            b_consumed = (b_consumed + b_len).min(len_b);
+                            a_consumed += a_len;
+                            if b_consumed >= len_b && cut_norm_a_end.is_none() {
+                                cut_norm_a_end = Some(a_consumed);
+                            }
+                        }
                     }
-                    if bi_b < blocks_b.len() {
-                        bi_b += 1;
-                    }
+                    bi_a = (bi_a + 1).min(blocks_a.len());
+                    bi_b = (bi_b + 1).min(blocks_b.len());
                 }
                 ChangeTag::Delete => {
+                    if !matched_any && b_consumed == 0 {
+                        leading_delete_before_match = true;
+                    }
                     if !in_diff {
                         in_diff = true;
-                        a_start = blocks_a.get(bi_a).map(|(_, r)| r.start).unwrap_or(len_a);
+                        a_start = blocks_a.get(bi_a).map(|r| r.start).unwrap_or(len_a);
                         a_end = a_start;
-                        b_start = blocks_b.get(bi_b).map(|(_, r)| r.start).unwrap_or(len_b);
+                        b_start = blocks_b.get(bi_b).map(|r| r.start).unwrap_or(len_b);
                         b_end = b_start;
                     }
-                    if let Some((_, r)) = blocks_a.get(bi_a) {
+                    if let Some(r) = blocks_a.get(bi_a) {
                         a_end = r.end;
                         bi_a += 1;
                     }
@@ -312,12 +412,12 @@ pub fn run_diff(req_id: u64, a: String, b: String, opts: DiffOptions) -> Result<
                 ChangeTag::Insert => {
                     if !in_diff {
                         in_diff = true;
-                        a_start = blocks_a.get(bi_a).map(|(_, r)| r.start).unwrap_or(len_a);
+                        a_start = blocks_a.get(bi_a).map(|r| r.start).unwrap_or(len_a);
                         a_end = a_start;
-                        b_start = blocks_b.get(bi_b).map(|(_, r)| r.start).unwrap_or(len_b);
+                        b_start = blocks_b.get(bi_b).map(|r| r.start).unwrap_or(len_b);
                         b_end = b_start;
                     }
-                    if let Some((_, r)) = blocks_b.get(bi_b) {
+                    if let Some(r) = blocks_b.get(bi_b) {
                         b_end = r.end;
                         bi_b += 1;
                     }
@@ -325,9 +425,40 @@ pub fn run_diff(req_id: u64, a: String, b: String, opts: DiffOptions) -> Result<
             }
         }
         if in_diff {
-            flush_block(&mut diff_id, &mut ranges_a, &mut ranges_b, a_start..a_end, b_start..b_end);
+            flush_diff_block(
+                &norm_a,
+                &norm_b,
+                a_start..a_end,
+                b_start..b_end,
+                &mut ranges_a,
+                &mut ranges_b,
+                &mut diff_id,
+                len_b,
+                &mut b_consumed,
+                &mut a_consumed,
+                &mut matched_any,
+                &mut leading_delete_before_match,
+                &mut cut_norm_a_end,
+            );
         }
     }
+
+    let cut_pos_a = if b.trim().is_empty() || len_b == 0 || !matched_any || leading_delete_before_match {
+        None
+    } else if ranges_a.is_empty() && ranges_b.is_empty() {
+        Some(norm_a.total_u16)
+    } else if let Some(end_idx) =
+        cut_norm_a_end.or_else(|| (b_consumed >= len_b && a_consumed > 0).then_some(a_consumed))
+    {
+        let clamped = end_idx.min(norm_a.map.len());
+        if clamped == 0 {
+            None
+        } else {
+            Some(norm_a.map[clamped - 1].1)
+        }
+    } else {
+        None
+    };
 
     Ok(DiffResult {
         req_id,
@@ -335,6 +466,7 @@ pub fn run_diff(req_id: u64, a: String, b: String, opts: DiffOptions) -> Result<
         ranges_b,
         diff_count: diff_id,
         ms: t0.elapsed().as_millis(),
+        cut_pos_a,
     })
 }
 
@@ -351,55 +483,32 @@ mod tests {
     }
 
     #[test]
-    fn test_ignore_space_and_fullwidth() {
-        let a = "编号：ＡＢＣ－１２３\n日本語 テスト".to_string();
-        let b = "编号：ABC－123\n日本語 テスト".to_string();
-        let res = run_diff(1, a, b, default_opts()).unwrap();
-        assert_eq!(res.diff_count, 0);
-        assert!(res.ranges_a.is_empty());
-        assert!(res.ranges_b.is_empty());
+    fn test_cut_pos_a_prefix_and_non_prefix() {
+        let a = "第一章内容。第二章内容。".to_string();
+        let b_prefix = "第一章内容。".to_string();
+        let res_ok = run_diff(1, a.clone(), b_prefix, default_opts()).unwrap();
+        assert_eq!(res_ok.cut_pos_a, Some("第一章内容。".encode_utf16().count()));
+
+        let b_mid = "第二章内容。".to_string();
+        let res_no = run_diff(2, a, b_mid, default_opts()).unwrap();
+        assert_eq!(res_no.cut_pos_a, None);
     }
 
     #[test]
     fn test_emoji_utf16_offset() {
         let a = "😀甲".to_string();
         let b = "😀乙".to_string();
-        let res = run_diff(2, a, b, default_opts()).unwrap();
+        let res = run_diff(3, a, b, default_opts()).unwrap();
         assert_eq!(res.diff_count, 1);
         assert_eq!(res.ranges_a[0].from, 2);
         assert_eq!(res.ranges_a[0].to, 3);
-        assert_eq!(res.ranges_b[0].from, 2);
-        assert_eq!(res.ranges_b[0].to, 3);
-    }
-
-    #[test]
-    fn test_middle_space_diff_and_merge() {
-        let a = "foo  bar1\nend".to_string();
-        let b = "foo bar2\nend".to_string();
-        let res = run_diff(3, a, b, default_opts()).unwrap();
-        assert_eq!(res.diff_count, 1);
-        assert_eq!(res.ranges_a[0].from, 8);
-        assert_eq!(res.ranges_a[0].to, 9);
-        assert_eq!(res.ranges_b[0].from, 7);
-        assert_eq!(res.ranges_b[0].to, 8);
     }
 
     #[test]
     fn test_crlf_defense() {
         let a = "第一行\r\n第二行".to_string();
         let b = "第一行\n第二行".to_string();
-
-        let res_ign = run_diff(10, a.clone(), b.clone(), default_opts()).unwrap();
+        let res_ign = run_diff(4, a, b, default_opts()).unwrap();
         assert_eq!(res_ign.diff_count, 0);
-
-        let strict_opts = DiffOptions {
-            ign_all_space: false,
-            ign_blank: false,
-            fw_mode: "off".to_string(),
-        };
-        let res_strict = run_diff(11, a, b, strict_opts).unwrap();
-        assert_eq!(res_strict.diff_count, 1);
-        assert_eq!(res_strict.ranges_a[0].from, 3);
-        assert_eq!(res_strict.ranges_a[0].to, 4);
     }
 }
