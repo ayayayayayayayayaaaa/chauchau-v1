@@ -438,7 +438,7 @@ export function setEditorShowWs(view: EditorView, show: boolean): void {
 }
 
 export function focusDiffInView(view: EditorView, targetId: number, pos?: number): void {
-  const effects: Parameters<EditorView['dispatch']>[0]['effects'] = [setActiveDiffId.of(targetId)];
+  const effects: StateEffect<any>[] = [setActiveDiffId.of(targetId)];
   if (pos !== undefined) {
     const clamped = Math.max(0, Math.min(pos, view.state.doc.length));
     effects.push(EditorView.scrollIntoView(clamped, { y: 'center' }));
