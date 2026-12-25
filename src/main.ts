@@ -52,6 +52,11 @@ const fadeBtn = document.getElementById('fadeBtn') as HTMLButtonElement;
 const foldBtn = document.getElementById('foldBtn') as HTMLButtonElement;
 const expandAllBtn = document.getElementById('expandAllBtn') as HTMLButtonElement;
 const collapseAllBtn = document.getElementById('collapseAllBtn') as HTMLButtonElement;
+
+const settingsToggleBtn = document.getElementById('settingsToggleBtn') as HTMLButtonElement | null;
+const settingsDrawer = document.getElementById('settingsDrawer') as HTMLElement | null;
+const statusDot = document.getElementById('statusDot') as HTMLElement | null;
+
 const ignAllSpace = document.getElementById('ignAllSpace') as HTMLInputElement;
 const ignBlank = document.getElementById('ignBlank') as HTMLInputElement;
 const fwMode = document.getElementById('fwMode') as HTMLSelectElement;
@@ -73,6 +78,22 @@ const viewB = createChauEditor({
   onDocChange: scheduleDiff,
 });
 
+function setBtnLabel(btn: HTMLButtonElement | null, text: string): void {
+  if (!btn) return;
+  const span = btn.querySelector('span');
+  if (span) {
+    span.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
+
+function setStatusState(state: 'ready' | 'running' | 'error'): void {
+  if (!statusDot) return;
+  statusDot.classList.remove('is-ready', 'is-running', 'is-error');
+  statusDot.classList.add(`is-${state}`);
+}
+
 function scheduleDiff(): void {
   window.clearTimeout(editTimer);
   if (suppressNextAutoDiff) {
@@ -83,6 +104,7 @@ function scheduleDiff(): void {
 
   const totalLen = viewA.state.doc.length + viewB.state.doc.length;
   if (totalLen > LARGE_TEXT_LIMIT) {
+    setStatusState('ready');
     statusEl.textContent = t('statusLargeText', { limit: LARGE_TEXT_LIMIT });
     return;
   }
@@ -109,9 +131,11 @@ function indexDiffs(res: DiffResult): void {
 
 function updateStatusText(): void {
   if (lastErrorKey) {
+    setStatusState('error');
     statusEl.textContent = t(lastErrorKey);
     return;
   }
+  setStatusState('ready');
   if (lastCutCount !== null) {
     statusEl.textContent =
       lastCutCount > 0
@@ -176,6 +200,7 @@ async function runDiff(): Promise<void> {
   lastErrorKey = null;
   lastCutCount = null;
   runBtn.disabled = true;
+  setStatusState('running');
   statusEl.textContent = t('statusRunning');
 
   try {
@@ -218,20 +243,22 @@ async function runDiff(): Promise<void> {
 
 function applyI18n(): void {
   document.title = t('appTitle');
-  runBtn.textContent = t('runBtn');
-  prevBtn.textContent = t('prevBtn');
-  nextBtn.textContent = t('nextBtn');
-  cutMatchedBtn.textContent = t('cutMatchedBtn');
+  setBtnLabel(runBtn, t('runBtn'));
+  setBtnLabel(prevBtn, t('prevBtn'));
+  setBtnLabel(nextBtn, t('nextBtn'));
+  setBtnLabel(cutMatchedBtn, t('cutMatchedBtn'));
   cutMatchedBtn.title = t('cutMatchedTip');
 
-  fadeBtn.textContent =
-    fadeMode === 0 ? t('fadeBtn0') : fadeMode === 1 ? t('fadeBtn1') : t('fadeBtn2');
+  setBtnLabel(
+    fadeBtn,
+    fadeMode === 0 ? t('fadeBtn0') : fadeMode === 1 ? t('fadeBtn1') : t('fadeBtn2')
+  );
   fadeBtn.title = t('fadeTip');
 
-  foldBtn.textContent = t('foldBtn');
+  setBtnLabel(foldBtn, t('foldBtn'));
   foldBtn.setAttribute('aria-pressed', String(foldEnabled));
-  expandAllBtn.textContent = t('expandAllBtn');
-  collapseAllBtn.textContent = t('collapseAllBtn');
+  setBtnLabel(expandAllBtn, t('expandAllBtn'));
+  setBtnLabel(collapseAllBtn, t('collapseAllBtn'));
 
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n as Parameters<typeof t>[0];
@@ -241,6 +268,13 @@ function applyI18n(): void {
   setEditorPlaceholder(viewA, t('placeholderA'));
   setEditorPlaceholder(viewB, t('placeholderB'));
   updateStatusText();
+}
+
+if (settingsToggleBtn && settingsDrawer) {
+  settingsToggleBtn.addEventListener('click', () => {
+    const open = settingsDrawer.classList.toggle('is-open');
+    settingsToggleBtn.setAttribute('aria-expanded', String(open));
+  });
 }
 
 runBtn.addEventListener('click', () => void runDiff());
