@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { EditorView } from '@codemirror/view';
 import {
   createChauEditor,
   cutPrefix,
@@ -43,6 +44,7 @@ let lastCutCount: number | null = null;
 
 let fadeMode: FadeMode = 0;
 let foldEnabled = false;
+let lockingScroll = false;
 
 const runBtn = document.getElementById('runBtn') as HTMLButtonElement;
 const prevBtn = document.getElementById('prevBtn') as HTMLButtonElement;
@@ -61,6 +63,7 @@ const ignAllSpace = document.getElementById('ignAllSpace') as HTMLInputElement;
 const ignBlank = document.getElementById('ignBlank') as HTMLInputElement;
 const fwMode = document.getElementById('fwMode') as HTMLSelectElement;
 const showWs = document.getElementById('showWs') as HTMLInputElement;
+const syncScroll = document.getElementById('syncScroll') as HTMLInputElement | null;
 const fontSizeSel = document.getElementById('outFontSize') as HTMLSelectElement;
 const langSel = document.getElementById('langSel') as HTMLSelectElement;
 const statusEl = document.getElementById('status') as HTMLElement;
@@ -93,6 +96,26 @@ function setStatusState(state: 'ready' | 'running' | 'error'): void {
   statusDot.classList.remove('is-ready', 'is-running', 'is-error');
   statusDot.classList.add(`is-${state}`);
 }
+
+function bindScrollSync(a: EditorView, b: EditorView): void {
+  const sync = (src: HTMLElement, dst: HTMLElement) => {
+    src.addEventListener('scroll', () => {
+      if (!syncScroll?.checked || lockingScroll) return;
+      lockingScroll = true;
+      const srcMax = Math.max(1, src.scrollHeight - src.clientHeight);
+      const dstMax = Math.max(1, dst.scrollHeight - dst.clientHeight);
+      const ratio = src.scrollTop / srcMax;
+      dst.scrollTop = ratio * dstMax;
+      requestAnimationFrame(() => {
+        lockingScroll = false;
+      });
+    });
+  };
+  sync(a.scrollDOM, b.scrollDOM);
+  sync(b.scrollDOM, a.scrollDOM);
+}
+
+bindScrollSync(viewA, viewB);
 
 function scheduleDiff(): void {
   window.clearTimeout(editTimer);
@@ -166,8 +189,12 @@ function focusDiff(idx: number): void {
   curIdx = (idx + diffIds.length) % diffIds.length;
   const targetId = diffIds[curIdx];
 
+  lockingScroll = true;
   focusDiffInView(viewA, targetId, diffMapA.get(targetId));
   focusDiffInView(viewB, targetId, diffMapB.get(targetId));
+  requestAnimationFrame(() => {
+    lockingScroll = false;
+  });
 
   updateStatusText();
 }
@@ -291,23 +318,26 @@ fadeBtn.addEventListener('click', () => {
 
 foldBtn.addEventListener('click', () => {
   foldEnabled = !foldEnabled;
+  foldBtn.setAttribute('aria-pressed', String(foldEnabled));
+  setBtnLabel(foldBtn, t('foldBtn'));
   viewA.dispatch({ effects: setFoldEnabledEffect.of(foldEnabled) });
   viewB.dispatch({ effects: setFoldEnabledEffect.of(foldEnabled) });
-  applyI18n();
 });
 
 expandAllBtn.addEventListener('click', () => {
   foldEnabled = true;
+  foldBtn.setAttribute('aria-pressed', 'true');
+  setBtnLabel(foldBtn, t('foldBtn'));
   viewA.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(false)] });
   viewB.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(false)] });
-  applyI18n();
 });
 
 collapseAllBtn.addEventListener('click', () => {
   foldEnabled = true;
+  foldBtn.setAttribute('aria-pressed', 'true');
+  setBtnLabel(foldBtn, t('foldBtn'));
   viewA.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(true)] });
   viewB.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(true)] });
-  applyI18n();
 });
 
 ignAllSpace.addEventListener('change', () => void runDiff());
