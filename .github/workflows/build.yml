@@ -1,4 +1,4 @@
-name: Build ChauChau v1 (Windows)
+name: ChauChau v1 Windows Build
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -32,13 +32,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Build Tauri 2 app (push main: artifact only)
+      - name: Build Tauri app for main branch
         if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Release Tauri 2 app (tag v* or manual)
+      - name: Build and Release Tauri app
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         uses: tauri-apps/tauri-action@v0
         env:
@@ -46,7 +46,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'ChauChau v__VERSION__'
-          releaseBody: 'Automated Windows build (Setup installer + Portable EXE).'
+          releaseBody: 'Automated Windows build.'
           releaseDraft: true
           prerelease: false
 
