@@ -2,12 +2,17 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   createChauEditor,
   cutPrefix,
+  type FadeMode,
   focusDiffInView,
   type RangeSpan,
   setActiveDiffId,
+  setAllFoldsCollapsedEffect,
   setDiffRanges,
+  setEditorLangEffect,
   setEditorPlaceholder,
   setEditorShowWs,
+  setFadeModeEffect,
+  setFoldEnabledEffect,
 } from './editor';
 import { getLang, type Lang, onLangChange, setLang, t } from './i18n';
 
@@ -17,6 +22,7 @@ interface DiffResult {
   rangesB: RangeSpan[];
   diffCount: number;
   ms: number;
+  cutPosA: number | null;
 }
 
 const LARGE_TEXT_LIMIT = 200_000;
@@ -24,19 +30,28 @@ const DEBOUNCE_MS = 450;
 
 let latestReqId = 0;
 let editTimer: number | undefined;
+let suppressNextAutoDiff = false;
+
 let diffIds: number[] = [];
 let diffMapA = new Map<number, number>();
 let diffMapB = new Map<number, number>();
-let lastRangesA: RangeSpan[] = [];
+let lastCutPosA: number | null = null;
 let curIdx = -1;
 let lastMs: number | null = null;
 let lastErrorKey: 'errUnknown' | 'errIpc' | null = null;
 let lastCutCount: number | null = null;
 
+let fadeMode: FadeMode = 0;
+let foldEnabled = false;
+
 const runBtn = document.getElementById('runBtn') as HTMLButtonElement;
 const prevBtn = document.getElementById('prevBtn') as HTMLButtonElement;
 const nextBtn = document.getElementById('nextBtn') as HTMLButtonElement;
 const cutMatchedBtn = document.getElementById('cutMatchedBtn') as HTMLButtonElement;
+const fadeBtn = document.getElementById('fadeBtn') as HTMLButtonElement;
+const foldBtn = document.getElementById('foldBtn') as HTMLButtonElement;
+const expandAllBtn = document.getElementById('expandAllBtn') as HTMLButtonElement;
+const collapseAllBtn = document.getElementById('collapseAllBtn') as HTMLButtonElement;
 const ignAllSpace = document.getElementById('ignAllSpace') as HTMLInputElement;
 const ignBlank = document.getElementById('ignBlank') as HTMLInputElement;
 const fwMode = document.getElementById('fwMode') as HTMLSelectElement;
@@ -59,8 +74,12 @@ const viewB = createChauEditor({
 });
 
 function scheduleDiff(): void {
-  latestReqId++;
   window.clearTimeout(editTimer);
+  if (suppressNextAutoDiff) {
+    suppressNextAutoDiff = false;
+    return;
+  }
+  latestReqId++;
 
   const totalLen = viewA.state.doc.length + viewB.state.doc.length;
   if (totalLen > LARGE_TEXT_LIMIT) {
@@ -68,15 +87,12 @@ function scheduleDiff(): void {
     return;
   }
 
-  editTimer = window.setTimeout(() => {
-    void runDiff();
-  }, DEBOUNCE_MS);
+  editTimer = window.setTimeout(() => void runDiff(), DEBOUNCE_MS);
 }
 
 function indexDiffs(res: DiffResult): void {
   diffMapA = new Map();
   diffMapB = new Map();
-  lastRangesA = res.rangesA;
   const idSet = new Set<number>();
 
   for (const r of res.rangesA) {
@@ -132,22 +148,26 @@ function focusDiff(idx: number): void {
   updateStatusText();
 }
 
-/**
- * 一键切除已匹配前段（严格使用原文 UTF-16 offset）：
- * 1. 若 A 框存在有效光标位置（> 0），优先按光标位置切除；
- * 2. 否则，若存在差异区间，按 A 框第一个差异块的起始偏移切除（保留待处理内容）。
- */
 function handleCutMatched(): void {
-  const cursorPos = viewA.state.selection.main.head;
-  let cutPos = 0;
-
-  if (cursorPos > 0) {
-    cutPos = cursorPos;
-  } else if (lastRangesA.length > 0) {
-    cutPos = lastRangesA[0].from;
+  if (lastCutPosA === null || lastCutPosA <= 0) {
+    lastCutCount = 0;
+    updateStatusText();
+    return;
   }
 
-  lastCutCount = cutPrefix(viewA, cutPos);
+  latestReqId++;
+  window.clearTimeout(editTimer);
+  suppressNextAutoDiff = true;
+
+  lastCutCount = cutPrefix(viewA, lastCutPosA);
+
+  lastCutPosA = null;
+  diffIds = [];
+  diffMapA.clear();
+  diffMapB.clear();
+  curIdx = -1;
+
+  viewA.dispatch({ effects: [setDiffRanges.of([]), setActiveDiffId.of(null)] });
   updateStatusText();
 }
 
@@ -176,14 +196,11 @@ async function runDiff(): Promise<void> {
     if (res.reqId !== latestReqId) return;
 
     lastMs = res.ms;
+    lastCutPosA = res.cutPosA ?? null;
     indexDiffs(res);
 
-    viewA.dispatch({
-      effects: [setDiffRanges.of(res.rangesA), setActiveDiffId.of(null)],
-    });
-    viewB.dispatch({
-      effects: [setDiffRanges.of(res.rangesB), setActiveDiffId.of(null)],
-    });
+    viewA.dispatch({ effects: [setDiffRanges.of(res.rangesA), setActiveDiffId.of(null)] });
+    viewB.dispatch({ effects: [setDiffRanges.of(res.rangesB), setActiveDiffId.of(null)] });
 
     if (diffIds.length > 0) {
       focusDiff(0);
@@ -207,6 +224,15 @@ function applyI18n(): void {
   cutMatchedBtn.textContent = t('cutMatchedBtn');
   cutMatchedBtn.title = t('cutMatchedTip');
 
+  fadeBtn.textContent =
+    fadeMode === 0 ? t('fadeBtn0') : fadeMode === 1 ? t('fadeBtn1') : t('fadeBtn2');
+  fadeBtn.title = t('fadeTip');
+
+  foldBtn.textContent = t('foldBtn');
+  foldBtn.setAttribute('aria-pressed', String(foldEnabled));
+  expandAllBtn.textContent = t('expandAllBtn');
+  collapseAllBtn.textContent = t('collapseAllBtn');
+
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n as Parameters<typeof t>[0];
     el.textContent = t(key);
@@ -221,6 +247,35 @@ runBtn.addEventListener('click', () => void runDiff());
 prevBtn.addEventListener('click', () => focusDiff(curIdx - 1));
 nextBtn.addEventListener('click', () => focusDiff(curIdx + 1));
 cutMatchedBtn.addEventListener('click', handleCutMatched);
+
+fadeBtn.addEventListener('click', () => {
+  fadeMode = ((fadeMode + 1) % 3) as FadeMode;
+  viewA.dispatch({ effects: setFadeModeEffect.of(fadeMode) });
+  viewB.dispatch({ effects: setFadeModeEffect.of(fadeMode) });
+  applyI18n();
+});
+
+foldBtn.addEventListener('click', () => {
+  foldEnabled = !foldEnabled;
+  viewA.dispatch({ effects: setFoldEnabledEffect.of(foldEnabled) });
+  viewB.dispatch({ effects: setFoldEnabledEffect.of(foldEnabled) });
+  applyI18n();
+});
+
+expandAllBtn.addEventListener('click', () => {
+  foldEnabled = true;
+  viewA.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(false)] });
+  viewB.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(false)] });
+  applyI18n();
+});
+
+collapseAllBtn.addEventListener('click', () => {
+  foldEnabled = true;
+  viewA.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(true)] });
+  viewB.dispatch({ effects: [setFoldEnabledEffect.of(true), setAllFoldsCollapsedEffect.of(true)] });
+  applyI18n();
+});
+
 ignAllSpace.addEventListener('change', () => void runDiff());
 ignBlank.addEventListener('change', () => void runDiff());
 fwMode.addEventListener('change', () => void runDiff());
@@ -238,5 +293,9 @@ langSel.value = getLang();
 langSel.addEventListener('change', () => {
   setLang(langSel.value as Lang);
 });
-onLangChange(() => applyI18n());
+onLangChange((lang) => {
+  viewA.dispatch({ effects: setEditorLangEffect.of(lang) });
+  viewB.dispatch({ effects: setEditorLangEffect.of(lang) });
+  applyI18n();
+});
 applyI18n();
