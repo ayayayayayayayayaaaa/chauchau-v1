@@ -32,6 +32,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Generate Tauri icons
+        run: npx tauri icon app-icon.png
+
       - name: Build Tauri app for main branch
         if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
         uses: tauri-apps/tauri-action@v0
