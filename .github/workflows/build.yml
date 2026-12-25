@@ -33,7 +33,7 @@ jobs:
         run: npm install
 
       - name: Generate Tauri icons
-        run: npx tauri icon app-icon.png
+        run: npx tauri icon app-icon.png -o src-tauri/icons
 
       - name: Build Tauri app for main branch
         if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
