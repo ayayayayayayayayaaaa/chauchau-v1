@@ -20,6 +20,7 @@ export const zh = {
   fwAll: '全部转换',
   fwOff: '不转换',
   showWs: '显示不可见字符',
+  syncScroll: '同步滚动',
   fontSizeLabel: '字号：',
   langLabel: '语言：',
   placeholderA: '粘贴基准 TXT（A，整篇原稿）...',
