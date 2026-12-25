@@ -7,61 +7,158 @@
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
-  <header class="bar">
-    <button id="runBtn">开始比对</button>
-    <button id="prevBtn">上一处差异</button>
-    <button id="nextBtn">下一处差异</button>
-    <button id="cutMatchedBtn" title="">切除已匹配前段</button>
-    <button id="fadeBtn" title="">变淡：正常</button>
-    <button id="foldBtn" aria-pressed="false">折叠相同块</button>
-    <button id="expandAllBtn">全部展开</button>
-    <button id="collapseAllBtn">全部折叠</button>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-main">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">ChauChau</span>
+        </div>
 
-    <label>
-      <input type="checkbox" id="ignAllSpace" checked />
-      <span data-i18n="ignAllSpace">忽略全部空格/全角空格/Tab</span>
-    </label>
-    <label>
-      <input type="checkbox" id="ignBlank" checked />
-      <span data-i18n="ignBlank">忽略空行与换行错位</span>
-    </label>
-    <label>
-      <span data-i18n="fwModeLabel">全半角：</span>
-      <select id="fwMode">
-        <option value="alnum" selected data-i18n="fwAlnum">仅英数字</option>
-        <option value="all" data-i18n="fwAll">全部转换</option>
-        <option value="off" data-i18n="fwOff">不转换</option>
-      </select>
-    </label>
-    <label>
-      <input type="checkbox" id="showWs" />
-      <span data-i18n="showWs">显示不可见字符</span>
-    </label>
-    <label>
-      <span data-i18n="fontSizeLabel">字号：</span>
-      <select id="outFontSize">
-        <option value="14">14</option>
-        <option value="16" selected>16</option>
-        <option value="18">18</option>
-        <option value="20">20</option>
-        <option value="22">22</option>
-      </select>
-    </label>
-    <label>
-      <span data-i18n="langLabel">语言：</span>
-      <select id="langSel">
-        <option value="zh">中文</option>
-        <option value="ja">日本語</option>
-        <option value="en">English</option>
-      </select>
-    </label>
-    <span class="meta" id="status">就绪</span>
-  </header>
+        <button id="runBtn" class="btn btn-primary" type="button">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3 8h10M9.5 4.5 13 8l-3.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>开始比对</span>
+        </button>
 
-  <main class="grid">
-    <div id="editorA" class="editor-host"></div>
-    <div id="editorB" class="editor-host"></div>
-  </main>
+        <div class="seg-group" role="group" aria-label="差异导航">
+          <button id="prevBtn" class="btn btn-ghost seg-btn" type="button">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="m4.5 10 3.5-3.5L11.5 10" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>上一处差异</span>
+          </button>
+          <button id="nextBtn" class="btn btn-ghost seg-btn" type="button">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="m4.5 6 3.5 3.5L11.5 6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>下一处差异</span>
+          </button>
+        </div>
+
+        <button id="cutMatchedBtn" class="btn btn-outline" type="button" title="">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="4.5" cy="11.5" r="1.8" />
+            <circle cx="11.5" cy="11.5" r="1.8" />
+            <path d="M5.8 10 12 3M10.2 10 4 3" stroke-linecap="round" />
+          </svg>
+          <span>切除已匹配前段</span>
+        </button>
+
+        <button id="fadeBtn" class="btn btn-outline" type="button" title="">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M8 2.2C5.2 5.7 3.5 7.7 3.5 10a4.5 4.5 0 0 0 9 0c0-2.3-1.7-4.3-4.5-7.8Z" />
+          </svg>
+          <span>变淡：正常</span>
+        </button>
+
+        <button id="foldBtn" class="btn btn-outline" type="button" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M3 4.5h10M3 11.5h10M5.5 7l2.5 2 2.5-2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>折叠相同块</span>
+        </button>
+
+        <div class="seg-group" role="group" aria-label="折叠控制">
+          <button id="expandAllBtn" class="btn btn-ghost seg-btn" type="button">全部展开</button>
+          <button id="collapseAllBtn" class="btn btn-ghost seg-btn" type="button">全部折叠</button>
+        </div>
+
+        <button
+          id="settingsToggleBtn"
+          class="btn btn-ghost topbar-settings-btn"
+          type="button"
+          aria-expanded="true"
+          aria-controls="settingsDrawer"
+        >
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke-linecap="round" />
+            <circle cx="5.5" cy="4.5" r="1.4" fill="#fff" />
+            <circle cx="10.5" cy="8" r="1.4" fill="#fff" />
+            <circle cx="7" cy="11.5" r="1.4" fill="#fff" />
+          </svg>
+          <span>设置</span>
+        </button>
+      </div>
+
+      <div id="settingsDrawer" class="settings-drawer is-open" role="region" aria-label="比对与显示设置">
+        <label class="chip-toggle">
+          <input type="checkbox" id="ignAllSpace" checked />
+          <span class="chip-slider" aria-hidden="true"></span>
+          <span data-i18n="ignAllSpace">忽略全部空格/全角空格/Tab</span>
+        </label>
+
+        <label class="chip-toggle">
+          <input type="checkbox" id="ignBlank" checked />
+          <span class="chip-slider" aria-hidden="true"></span>
+          <span data-i18n="ignBlank">忽略空行与换行错位</span>
+        </label>
+
+        <label class="chip-toggle">
+          <input type="checkbox" id="showWs" />
+          <span class="chip-slider" aria-hidden="true"></span>
+          <span data-i18n="showWs">显示不可见字符</span>
+        </label>
+
+        <label class="select-field">
+          <span data-i18n="fwModeLabel">全半角：</span>
+          <select id="fwMode">
+            <option value="alnum" selected data-i18n="fwAlnum">仅英数字</option>
+            <option value="all" data-i18n="fwAll">全部转换</option>
+            <option value="off" data-i18n="fwOff">不转换</option>
+          </select>
+        </label>
+
+        <label class="select-field">
+          <span data-i18n="fontSizeLabel">字号：</span>
+          <select id="outFontSize">
+            <option value="14">14</option>
+            <option value="16" selected>16</option>
+            <option value="18">18</option>
+            <option value="20">20</option>
+            <option value="22">22</option>
+          </select>
+        </label>
+
+        <label class="select-field">
+          <svg class="icon icon-muted" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.8" />
+            <path d="M2.5 8h11M8 2.2c1.8 1.7 2.7 3.7 2.7 5.8S9.8 12.1 8 13.8M8 2.2C6.2 3.9 5.3 5.9 5.3 8s.9 4.1 2.7 5.8" />
+          </svg>
+          <span data-i18n="langLabel">语言：</span>
+          <select id="langSel">
+            <option value="zh">中文</option>
+            <option value="ja">日本語</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="pane">
+        <div class="pane-header">
+          <span class="pane-title">原稿 A</span>
+          <span class="pane-badge">Base</span>
+        </div>
+        <div id="editorA" class="editor-host"></div>
+      </section>
+
+      <section class="pane">
+        <div class="pane-header">
+          <span class="pane-title">校对稿 B</span>
+          <span class="pane-badge">Target</span>
+        </div>
+        <div id="editorB" class="editor-host"></div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span id="statusDot" class="status-dot is-ready" aria-hidden="true"></span>
+      <span class="meta" id="status">就绪</span>
+    </footer>
+  </div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>
