@@ -22,6 +22,7 @@ export const en: Record<I18nKey, string> = {
   fwAll: 'All ASCII',
   fwOff: 'Off',
   showWs: 'Show whitespace',
+  syncScroll: 'Sync scroll',
   fontSizeLabel: 'Font:',
   langLabel: 'Lang:',
   placeholderA: 'Paste base text (A, full manuscript)...',
