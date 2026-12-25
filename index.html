@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChauChau v1.0</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="bar">
+    <button id="runBtn">开始比对</button>
+    <button id="prevBtn">上一处差异</button>
+    <button id="nextBtn">下一处差异</button>
+    <button id="cutMatchedBtn" title="">切除已匹配前段</button>
+
+    <label>
+      <input type="checkbox" id="ignAllSpace" checked />
+      <span data-i18n="ignAllSpace">忽略全部空格/全角空格/Tab</span>
+    </label>
+    <label>
+      <input type="checkbox" id="ignBlank" checked />
+      <span data-i18n="ignBlank">忽略空行与换行错位</span>
+    </label>
+    <label>
+      <span data-i18n="fwModeLabel">全半角：</span>
+      <select id="fwMode">
+        <option value="alnum" selected data-i18n="fwAlnum">仅英数字</option>
+        <option value="all" data-i18n="fwAll">全部转换</option>
+        <option value="off" data-i18n="fwOff">不转换</option>
+      </select>
+    </label>
+    <label>
+      <input type="checkbox" id="showWs" />
+      <span data-i18n="showWs">显示不可见字符</span>
+    </label>
+    <label>
+      <span data-i18n="fontSizeLabel">字号：</span>
+      <select id="outFontSize">
+        <option value="14">14</option>
+        <option value="16" selected>16</option>
+        <option value="18">18</option>
+        <option value="20">20</option>
+        <option value="22">22</option>
+      </select>
+    </label>
+    <label>
+      <span data-i18n="langLabel">语言：</span>
+      <select id="langSel">
+        <option value="zh">中文</option>
+        <option value="ja">日本語</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+    <span class="meta" id="status">就绪</span>
+  </header>
+
+  <main class="grid">
+    <div id="editorA" class="editor-host"></div>
+    <div id="editorB" class="editor-host"></div>
+  </main>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
